@@ -37,13 +37,30 @@ jobs:
       - name: Sync
         run: npx cap sync android
 
+      - name: Force Landscape + Fullscreen
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+
+          # Force landscape orientation
+          if grep -q 'android:screenOrientation' $MANIFEST; then
+            sed -i 's/android:screenOrientation="[^"]*"/android:screenOrientation="landscape"/' $MANIFEST
+          else
+            sed -i 's/<activity /<activity android:screenOrientation="landscape" /' $MANIFEST
+          fi
+
+          # Make it fullscreen (no action bar)
+          sed -i 's/android:theme="@style\/AppTheme"/android:theme="@style\/AppTheme.NoActionBar"/' $MANIFEST || true
+
+          echo "----- Manifest updated -----"
+          grep -E "screenOrientation|theme" $MANIFEST || true
+
       - name: Decode keystore (if secret exists)
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         if: env.KEYSTORE_BASE64 != ''
         run: |
           echo "$KEYSTORE_BASE64" | base64 -d > android/app/redray.keystore
-      
+
       - name: Build signed APK
         working-directory: android
         env:
