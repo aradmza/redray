@@ -1,0 +1,9 @@
+{
+  "name": "redray",
+  "version": "1.0.0",
+  "description": "RedRay HTML Game",
+  "main": "www/index.html",
+  "scripts": {
+    "build": "echo 'Static HTML - no build step'"
+  }
+}
