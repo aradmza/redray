@@ -1,15 +1,19 @@
-name: Build APK
+
+name: Build Android APK
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -19,68 +23,67 @@ jobs:
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: 17
 
-      - name: Install Capacitor
+      - name: Initialize project
         run: |
           npm init -y
           npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install sharp @capacitor/assets
 
-      - name: Init Capacitor
+      - name: Convert app icon
+        run: |
+          mkdir -p resources
+
+          node -e "
+          const sharp = require('sharp');
+
+          sharp('resources/icon-source.webp')
+            .resize(1024, 1024, {
+              fit: 'contain',
+              background: { r: 255, g: 255, b: 255, alpha: 1 }
+            })
+            .png()
+            .toFile('resources/icon.png')
+            .then(() => console.log('Icon converted successfully'))
+            .catch(err => {
+              console.error(err);
+              process.exit(1);
+            });
+          "
+
+      - name: Initialize Capacitor
         run: |
           npx cap init "RedRay" "ir.mza.redray" --web-dir=www
+          npx cap add android
+          npx cap sync android
 
-      - name: Add Android platform
-        run: npx cap add android
+      - name: Generate Android icons
+        run: |
+          npx capacitor-assets generate --android \
+            --iconBackgroundColor '#ffffff'
 
-      - name: Sync
-        run: npx cap sync android
-
-      - name: Force Landscape + Fullscreen
+      - name: Configure Android app
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
 
-          # Force landscape orientation
-          if grep -q 'android:screenOrientation' $MANIFEST; then
-            sed -i 's/android:screenOrientation="[^"]*"/android:screenOrientation="landscape"/' $MANIFEST
-          else
-            sed -i 's/<activity /<activity android:screenOrientation="landscape" /' $MANIFEST
+          sed -i 's/android:screenOrientation="[^"]*"/android:screenOrientation="landscape"/g' "$MANIFEST"
+
+          if ! grep -q 'android:screenOrientation=' "$MANIFEST"; then
+            sed -i 's/<activity /<activity android:screenOrientation="landscape" /' "$MANIFEST"
           fi
 
-          # Make it fullscreen (no action bar)
-          sed -i 's/android:theme="@style\/AppTheme"/android:theme="@style\/AppTheme.NoActionBar"/' $MANIFEST || true
+          sed -i 's/android:label="[^"]*"/android:label="RedRay"/g' "$MANIFEST"
 
-          echo "----- Manifest updated -----"
-          grep -E "screenOrientation|theme" $MANIFEST || true
-
-      - name: Decode keystore (if secret exists)
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        if: env.KEYSTORE_BASE64 != ''
+      - name: Build release APK
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/redray.keystore
-
-      - name: Build signed APK
-        working-directory: android
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          if [ -f app/redray.keystore ]; then
-            ./gradlew assembleRelease \
-              -Pandroid.injected.signing.store.file=$(pwd)/app/redray.keystore \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-          else
-            ./gradlew assembleRelease
-            echo "Built unsigned APK (add secrets for signed)"
-          fi
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: redray-apk
+          name: RedRay-APK
           path: android/app/build/outputs/apk/release/*.apk
