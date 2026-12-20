@@ -60,7 +60,7 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Configure fullscreen and landscape
+      - name: Configure fullscreen and force landscape
         run: |
           # Update capacitor.config.json for SystemBars hidden (fullscreen)
           CONFIG="capacitor.config.json"
@@ -79,21 +79,46 @@ jobs:
           EOF
           fi
 
-          # Sync the updated config to the Android project
           npx cap sync android
 
-          # Landscape (existing logic)
+          # Force landscape in AndroidManifest (robust)
           MANIFEST="android/app/src/main/AndroidManifest.xml"
+          python3 - << 'PY'
+          import re
+          with open("android/app/src/main/AndroidManifest.xml", "r") as f:
+              content = f.read()
+          # Ensure screenOrientation=sensorLandscape on the main activity
+          content = re.sub(r'(<activity[^>]*android:name="[^"]*MainActivity"[^>]*)>', r'\1 android:screenOrientation="sensorLandscape">', content, count=1)
+          # Clean up if duplicate
+          content = re.sub(r'android:screenOrientation="[^"]*"\s+android:screenOrientation="[^"]*"', 'android:screenOrientation="sensorLandscape"', content)
+          with open("android/app/src/main/AndroidManifest.xml", "w") as f:
+              f.write(content)
+          print("Manifest updated for sensorLandscape")
+          PY
 
-          sed -i 's/android:screenOrientation="[^"]*"/android:screenOrientation="landscape"/g' "$MANIFEST"
-
-          if ! grep -q 'android:screenOrientation=' "$MANIFEST"; then
-            sed -i 's/<activity /<activity android:screenOrientation="landscape" /' "$MANIFEST"
+          # Also force in MainActivity.java for reliability
+          ACTIVITY="android/app/src/main/java/ir/mza/redray/MainActivity.java"
+          if [ -f "$ACTIVITY" ]; then
+            python3 - << 'PY'
+          import re
+          path = "android/app/src/main/java/ir/mza/redray/MainActivity.java"
+          with open(path) as f:
+              content = f.read()
+          if "setRequestedOrientation" not in content:
+              content = content.replace(
+                  "public class MainActivity extends BridgeActivity {",
+                  "public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);\n        super.onCreate(savedInstanceState);\n    }"
+              )
+              with open(path, "w") as f:
+                  f.write(content)
+              print("MainActivity updated to force landscape")
+          PY
           fi
 
+          # Label
           sed -i 's/android:label="[^"]*"/android:label="RedRay"/g' "$MANIFEST"
 
-          # Also set in styles.xml for stronger fullscreen
+          # Fullscreen in styles
           STYLES="android/app/src/main/res/values/styles.xml"
           if [ -f "$STYLES" ]; then
             if ! grep -q 'android:windowFullscreen' "$STYLES"; then
