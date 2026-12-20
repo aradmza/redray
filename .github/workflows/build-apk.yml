@@ -1,5 +1,5 @@
 
-name: Build Android APK
+name: Build RedRay APK
 
 on:
   push:
@@ -34,7 +34,7 @@ jobs:
 
       - name: Convert app icon
         run: |
-          mkdir -p resources
+          mkdir -p assets
 
           node -e "
           const sharp = require('sharp');
@@ -45,13 +45,15 @@ jobs:
               background: { r: 255, g: 255, b: 255, alpha: 1 }
             })
             .png()
-            .toFile('resources/icon.png')
-            .then(() => console.log('Icon converted successfully'))
+            .toFile('assets/icon-only.png')
+            .then(() => console.log('Icon created'))
             .catch(err => {
               console.error(err);
               process.exit(1);
             });
           "
+
+          cp assets/icon-only.png assets/icon.png
 
       - name: Initialize Capacitor
         run: |
@@ -61,10 +63,9 @@ jobs:
 
       - name: Generate Android icons
         run: |
-          npx capacitor-assets generate --android \
-            --iconBackgroundColor '#ffffff'
+          npx capacitor-assets generate --android
 
-      - name: Configure Android app
+      - name: Configure app
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
 
@@ -76,14 +77,48 @@ jobs:
 
           sed -i 's/android:label="[^"]*"/android:label="RedRay"/g' "$MANIFEST"
 
-      - name: Build release APK
+      - name: Decode existing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleRelease
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "Keystore secret is missing!"
+            exit 1
+          fi
 
-      - name: Upload APK
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/redray.keystore
+
+      - name: Build signed Release APK
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/android/app/redray.keystore" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+
+      - name: Verify APK signature
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "Release APK not found!"
+            find android/app/build/outputs/apk -type f
+            exit 1
+          fi
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose "$APK"
+
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: RedRay-APK
-          path: android/app/build/outputs/apk/release/*.apk
+          name: RedRay-Release-APK
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
