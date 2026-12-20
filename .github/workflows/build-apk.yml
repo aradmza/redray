@@ -1,3 +1,4 @@
+
 name: Build RedRay APK
 
 on:
@@ -60,10 +61,46 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      # Set app version
+      - name: Set Android App Version
+        run: |
+          python3 - << 'PY'
+          import re
+
+          path = "android/app/build.gradle"
+
+          with open(path, "r") as f:
+              content = f.read()
+
+          content, code_count = re.subn(
+              r'\bversionCode\s+\d+',
+              'versionCode 2',
+              content,
+              count=1
+          )
+
+          content, name_count = re.subn(
+              r'\bversionName\s+["\'][^"\']+["\']',
+              'versionName "1.1.0"',
+              content,
+              count=1
+          )
+
+          if code_count != 1 or name_count != 1:
+              raise RuntimeError(
+                  "Could not find versionCode or versionName in build.gradle"
+              )
+
+          with open(path, "w") as f:
+              f.write(content)
+
+          print("Android version set to 1.1.0 (code 2)")
+          PY
+
       - name: Configure fullscreen and force landscape
         run: |
-          # Update capacitor.config.json for SystemBars hidden (fullscreen)
           CONFIG="capacitor.config.json"
+
           if [ -f "$CONFIG" ]; then
             node << 'EOF'
           const fs = require('fs');
@@ -81,45 +118,66 @@ jobs:
 
           npx cap sync android
 
-          # Force landscape in AndroidManifest (robust)
           MANIFEST="android/app/src/main/AndroidManifest.xml"
+
           python3 - << 'PY'
           import re
-          with open("android/app/src/main/AndroidManifest.xml", "r") as f:
+
+          path = "android/app/src/main/AndroidManifest.xml"
+
+          with open(path, "r") as f:
               content = f.read()
-          # Ensure screenOrientation=sensorLandscape on the main activity
-          content = re.sub(r'(<activity[^>]*android:name="[^"]*MainActivity"[^>]*)>', r'\1 android:screenOrientation="sensorLandscape">', content, count=1)
-          # Clean up if duplicate
-          content = re.sub(r'android:screenOrientation="[^"]*"\s+android:screenOrientation="[^"]*"', 'android:screenOrientation="sensorLandscape"', content)
-          with open("android/app/src/main/AndroidManifest.xml", "w") as f:
+
+          content = re.sub(
+              r'(<activity[^>]*android:name="[^"]*MainActivity"[^>]*)>',
+              r'\1 android:screenOrientation="sensorLandscape">',
+              content,
+              count=1
+          )
+
+          content = re.sub(
+              r'android:screenOrientation="[^"]*"\s+android:screenOrientation="[^"]*"',
+              'android:screenOrientation="sensorLandscape"',
+              content
+          )
+
+          with open(path, "w") as f:
               f.write(content)
+
           print("Manifest updated for sensorLandscape")
           PY
 
-          # Also force in MainActivity.java for reliability
           ACTIVITY="android/app/src/main/java/ir/mza/redray/MainActivity.java"
+
           if [ -f "$ACTIVITY" ]; then
             python3 - << 'PY'
-          import re
           path = "android/app/src/main/java/ir/mza/redray/MainActivity.java"
+
           with open(path) as f:
               content = f.read()
+
           if "setRequestedOrientation" not in content:
               content = content.replace(
                   "public class MainActivity extends BridgeActivity {",
-                  "public class MainActivity extends BridgeActivity {\n    @Override\n    public void onCreate(android.os.Bundle savedInstanceState) {\n        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);\n        super.onCreate(savedInstanceState);\n    }"
+                  "public class MainActivity extends BridgeActivity {\n"
+                  "    @Override\n"
+                  "    public void onCreate(android.os.Bundle savedInstanceState) {\n"
+                  "        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);\n"
+                  "        super.onCreate(savedInstanceState);\n"
+                  "    }"
               )
+
               with open(path, "w") as f:
                   f.write(content)
+
               print("MainActivity updated to force landscape")
           PY
           fi
 
-          # Label
           sed -i 's/android:label="[^"]*"/android:label="RedRay"/g' "$MANIFEST"
 
-          # Fullscreen in styles
           STYLES="android/app/src/main/res/values/styles.xml"
+
           if [ -f "$STYLES" ]; then
             if ! grep -q 'android:windowFullscreen' "$STYLES"; then
               sed -i '/<style name="AppTheme.NoActionBar"/a\    <item name="android:windowFullscreen">true</item>' "$STYLES"
@@ -167,6 +225,7 @@ jobs:
           fi
 
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+
           "$APKSIGNER" verify --verbose "$APK"
 
       - name: Upload signed APK
