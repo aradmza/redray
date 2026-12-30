@@ -74,14 +74,14 @@ jobs:
 
           content, code_count = re.subn(
               r'\bversionCode\s+\d+',
-              'versionCode 2',
+              'versionCode 3',
               content,
               count=1
           )
 
           content, name_count = re.subn(
               r'\bversionName\s+["\'][^"\']+["\']',
-              'versionName "1.1.0"',
+              'versionName "1.1.1"',
               content,
               count=1
           )
@@ -94,7 +94,7 @@ jobs:
           with open(path, "w") as f:
               f.write(content)
 
-          print("Android version set to 1.1.0 (code 2)")
+          print("Android version set to 1.1.1 (code 3)")
           PY
 
       - name: Configure fullscreen and force landscape
